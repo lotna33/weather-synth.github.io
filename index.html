@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>Meteo Symphony Pro - Post-Modern Edition</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <style>
+        :root { --accent: #ff4500; --panel-bg: rgba(10, 15, 25, 0.9); }
+        body { margin: 0; background: #05070a; color: white; font-family: 'Courier New', monospace; overflow: hidden; display: flex; }
+        #sidebar { width: 350px; background: var(--panel-bg); backdrop-filter: blur(15px); z-index: 1000; padding: 20px; display: flex; flex-direction: column; border-right: 1px solid rgba(255,255,255,0.1); overflow-y: auto; }
+        #map { flex: 1; height: 100vh; z-index: 1; }
+        .layer-ctrl { background: rgba(255,255,255,0.05); padding: 12px; margin-bottom: 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1); }
+        .ctrl-row { display: flex; justify-content: space-between; align-items: center; }
+        .val-display { font-family: monospace; color: var(--accent); font-size: 0.85rem; margin-top: 5px; }
+        input[type=range] { width: 100%; margin-top: 8px; accent-color: var(--accent); cursor: pointer; }
+        #init-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.9); z-index: 9999; display: flex; flex-direction: column; justify-content: center; align-items: center; }
+        .btn { border: 2px solid var(--accent); color: var(--accent); background: none; padding: 15px 40px; cursor: pointer; font-size: 1.2rem; border-radius: 30px; font-weight: bold; transition: 0.3s; }
+        .btn:hover { background: var(--accent); color: white; box-shadow: 0 0 20px var(--accent); }
+        h2 { font-size: 1.2rem; letter-spacing: 2px; margin-bottom: 5px; }
+        .sub-text { font-size: 0.7rem; color: #666; margin-bottom: 20px; }
+    </style>
+</head>
+<body>
+
+<div id="init-overlay">
+    <h1 style="color: white; margin-bottom: 30px; letter-spacing: 5px;">HALF-MUTE SYMPHONY</h1>
+    <button class="btn" onclick="startSymphony()">START ENGINE</button>
+</div>
+
+<div id="sidebar">
+    <h2>METEO SYMPHONY PRO</h2>
+    <p class="sub-text">Inspired by Thom Yorke & Tuxedomoon</p>
+    <div id="layer-container"></div>
+</div>
+
+<div id="map"></div>
+
+<script>
+    // --- 1. 参数配置 ---
+    const LAYER_CONFIG = {
+        temp: { name: '温度 (铜管乐)', unit: '°C', color: '#ff4d4d' },
+        wind: { name: '风速 (打击乐)', unit: 'm/s', color: '#00f2ff' },
+        press: { name: '气压 (木管乐)', unit: 'hPa', color: '#a64dff' },
+        dust: { name: '颗粒度 (电子乐)', unit: 'μg/m³', color: '#ffff4d' },
+        tide: { name: '潮汐 (阿卡贝拉)', unit: 'm', color: '#4d79ff' },
+        heat: { name: '热力图 (特雷门琴)', unit: 'rel', color: '#ff4500' }
+    };
+
+    let map, audioNodes = {}, dataPointers = { temp: 20, wind: 5, press: 1013, dust: 20, tide: 1, heat: 0.5 };
+
+    // --- 2. 初始化地图 ---
+    function initMap() {
+        map = L.map('map', { center: [31.23, 121.47], zoom: 5, zoomControl: false });
+        L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png').addTo(map);
+        
+        // 映射热力图数据到鼠标位置
+        map.on('mousemove', (e) => {
+            dataPointers.heat = (e.containerPoint.y / window.innerHeight);
+            if(audioNodes.theremin) {
+                audioNodes.theremin.frequency.rampTo(200 + (1 - dataPointers.heat) * 800, 0.1);
+            }
+        });
+    }
+
+    // --- 3. 初始化后现代音色引擎 ---
+    function initAudio() {
+        const masterLimiter = new Tone.Limiter(-3).toDestination();
+        const reverb = new Tone.Reverb(3).connect(masterLimiter);
+
+        // 1. 温度 -> 铜管: AMSynth (不稳定的泛音)
+        audioNodes.temp = new Tone.AMSynth({
+            harmonicity: 1.5,
+            oscillator: { type: "sawtooth" },
+            envelope: { attack: 0.5, release: 2 }
+        }).connect(reverb);
+
+        // 2. 风速 -> 打击乐: Noise + Filter (不规则碎裂)
+        audioNodes.windPerc = new Tone.MembraneSynth().connect(reverb);
+
+        // 3. 气压 -> 木管: FMSynth (孤独的单簧管感)
+        audioNodes.press = new Tone.FMSynth({
+            modulationIndex: 8,
+            envelope: { attack: 1, release: 3 }
+        }).connect(reverb);
+
+        // 4. 颗粒度 -> 电子乐: BitCrusher (数字故障)
+        const crusher = new Tone.BitCrusher(4).connect(reverb);
+        audioNodes.dust = new Tone.MetalSynth({
+            envelope: { attack: 0.01, release: 0.1 },
+            volume: -10
+        }).connect(crusher);
+
+        // 5. 潮汐 -> 人声: Chorus + FatOscillator (Drone 哼唱)
+        const chorus = new Tone.Chorus(4, 2.5, 0.5).connect(reverb).start();
+        audioNodes.tide = new Tone.FatOscillator("C2", "sine", 40).connect(chorus).start();
+        audioNodes.tide.volume.value = -Infinity;
+
+        // 6. 热力图 -> 特雷门琴: MonoSynth (幽灵滑动)
+        audioNodes.theremin = new Tone.MonoSynth({
+            oscillator: { type: "sine" },
+            portamento: 0.2
+        }).connect(reverb);
+        audioNodes.theremin.volume.value = -20;
+    }
+
+    // --- 4. 数据获取 ---
+    async function updateWeather() {
+        const lat = map.getCenter().lat;
+        const lng = map.getCenter().lng;
+        const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m,relative_humidity_2m,surface_pressure,wind_speed_10m`;
+        
+        try {
+            const response = await fetch(url);
+            const data = await response.json();
+            dataPointers.temp = data.current.temperature_2m;
+            dataPointers.wind = data.current.wind_speed_10m;
+            dataPointers.press = data.current.surface_pressure;
+            // 模拟部分复杂参数
+            dataPointers.dust = 10 + Math.random() * 40;
+            dataPointers.tide = 1 + Math.sin(Date.now() / 5000) * 2;
+        } catch(e) { console.warn("API Offline - Simulating data"); }
+    }
+
+    // --- 5. 联动映射逻辑 ---
+    function processAudioMapping() {
+        if (!Tone.context.state === 'running') return;
+
+        Object.keys(LAYER_CONFIG).forEach(key => {
+            const val = dataPointers[key];
+            const isChecked = document.getElementById(`chk-${key}`).checked;
+            const display = document.getElementById(`val-${key}`);
+            if(display) display.innerText = `${val.toFixed(2)} ${LAYER_CONFIG[key].unit}`;
+
+            if (!isChecked) return;
+
+            // 映射逻辑
+            switch(key) {
+                case 'temp': // 铜管旋律
+                    if(Math.random() > 0.97) {
+                        let f = Tone.mtof(48 + Math.floor(val/2));
+                        audioNodes.temp.detune.value = (val % 1) * 100;
+                        audioNodes.temp.triggerAttackRelease(f, "1n");
+                    }
+                    break;
+                case 'wind': // 自由爵士鼓点
+                    if(Math.random() < (val / 50)) {
+                        audioNodes.windPerc.triggerAttackRelease(Tone.mtof(30 + Math.random() * 20), "16n");
+                    }
+                    break;
+                case 'press': // 木管长音
+                    if(Math.random() > 0.98) {
+                        audioNodes.press.triggerAttackRelease("G2", "2n");
+                    }
+                    break;
+                case 'dust': // 电子故障音
+                    if(val > 30 && Math.random() > 0.8) {
+                        audioNodes.dust.triggerAttackRelease("C6", "32n");
+                    }
+                    break;
+                case 'tide': // 人声 Drone
+                    audioNodes.tide.volume.rampTo(Tone.map(val, -1, 3, -40, -15), 1);
+                    audioNodes.tide.frequency.rampTo(Tone.mtof(36 + val), 1);
+                    break;
+            }
+        });
+    }
+
+    // --- 6. UI 与 控制 ---
+    function createUI() {
+        const container = document.getElementById('layer-container');
+        Object.keys(LAYER_CONFIG).forEach(key => {
+            const conf = LAYER_CONFIG[key];
+            const html = `
+                <div class="layer-ctrl" id="ctrl-${key}">
+                    <div class="ctrl-row">
+                        <span style="border-left: 3px solid ${conf.color}; padding-left: 8px;">${conf.name}</span>
+                        <input type="checkbox" id="chk-${key}" checked onchange="toggleAudio('${key}', this.checked)">
+                    </div>
+                    <div class="val-display" id="val-${key}">-- ${conf.unit}</div>
+                    <input type="range" min="0" max="1" step="0.01" value="0.7" oninput="adjustVolume('${key}', this.value)">
+                </div>
+            `;
+            container.insertAdjacentHTML('beforeend', html);
+        });
+    }
+
+    function toggleAudio(key, checked) {
+        if (key === 'tide' && audioNodes.tide) {
+            audioNodes.tide.volume.value = checked ? -20 : -Infinity;
+        }
+    }
+
+    function adjustVolume(key, val) {
+        document.getElementById(`ctrl-${key}`).style.opacity = 0.3 + (val * 0.7);
+    }
+
+    function startSymphony() {
+        document.getElementById('init-overlay').style.display = 'none';
+        Tone.start().then(() => {
+            initAudio();
+            initMap();
+            createUI();
+            
+            setInterval(async () => {
+                await updateWeather();
+            }, 5000);
+
+            // 高频处理映射循环 (实现 0.01 精度感)
+            setInterval(processAudioMapping, 100);
+            
+            renderFlowField();
+        });
+    }
+
+    // --- 7. 视觉流场 ---
+    function renderFlowField() {
+        const canvas = document.createElement('canvas');
+        canvas.style.position = 'absolute';
+        canvas.style.top = 0; canvas.style.left = 0;
+        canvas.style.pointerEvents = 'none';
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        document.getElementById('map').appendChild(canvas);
+        const ctx = canvas.getContext('2d');
+
+        let particles = Array(100).fill().map(() => ({
+            x: Math.random() * canvas.width,
+            y: Math.random() * canvas.height,
+            age: Math.random() * 100
+        }));
+
+        function frame() {
+            ctx.fillStyle = 'rgba(5, 7, 10, 0.1)';
+            ctx.fillRect(0,0,canvas.width, canvas.height);
+            
+            particles.forEach(p => {
+                ctx.strokeStyle = `rgba(255, 69, 0, ${1 - p.age/100})`;
+                ctx.beginPath();
+                ctx.moveTo(p.x, p.y);
+                p.x += (dataPointers.wind * 0.5);
+                p.y += Math.sin(p.x / 50) * 2;
+                ctx.lineTo(p.x, p.y);
+                ctx.stroke();
+                
+                p.age += 0.5;
+                if(p.x > canvas.width || p.age > 100) {
+                    p.x = Math.random() * canvas.width;
+                    p.y = Math.random() * canvas.height;
+                    p.age = 0;
+                }
+            });
+            requestAnimationFrame(frame);
+        }
+        frame();
+    }
+</script>
+</body>
+</html>
